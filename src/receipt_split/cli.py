@@ -6,6 +6,7 @@ import argparse
 from datetime import UTC, datetime
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import time
 import uuid
@@ -13,6 +14,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from .auth import AuthStore
+from .config import database_path
 from .extractor import DEFAULT_MODEL, PROMPT_VERSION, extract_expense
 from .models import ExpenseDraft
 
@@ -102,7 +105,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--note", required=True, help="split instruction shown with the receipt")
     parser.add_argument("--uploader", required=True, help="uploader/member ID used for 'I/me'")
-    parser.add_argument("--members", required=True, type=_parse_members, help="comma-separated member IDs")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--database", type=Path, help="read members from this ledger (default: the web database)")
+    source.add_argument("--members", type=_parse_members, help="explicit comma-separated fixture IDs for standalone extraction/evaluation")
     parser.add_argument("--model", default=DEFAULT_MODEL, help=f"vision model (default: {DEFAULT_MODEL})")
     parser.add_argument(
         "--runs-dir",
@@ -125,6 +130,19 @@ def main(argv: list[str] | None = None) -> int:
     photos = ([args.photo] if args.photo is not None else []) + args.extra_photos
     if not photos:
         parser.error("provide a receipt image as a positional argument or with --photo")
+    if args.members is None:
+        member_database = args.database or database_path()
+        if not member_database.is_file():
+            parser.error("the database does not exist; provision members with receipt-split-admin")
+        try:
+            with AuthStore(member_database) as store:
+                args.members = [member.member_id for member in store.members()]
+        except sqlite3.Error as error:
+            parser.error(f"could not read members from the database: {error}")
+        if not args.members:
+            parser.error("the database has no active members; provision members with receipt-split-admin")
+        if args.uploader not in args.members:
+            parser.error("uploader must be an active member in the database")
     artifacts = _output_dir(args.runs_dir, args.output_dir)
     metadata = {
         "started_at": datetime.now(UTC).isoformat(),

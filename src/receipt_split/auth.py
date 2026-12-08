@@ -110,18 +110,6 @@ class AuthStore:
         )
         self.connection.commit()
 
-    def seed_members(self, member_ids: list[str]) -> None:
-        timestamp = _now()
-        self.connection.executemany(
-            """
-            INSERT INTO members(member_id, display_name, is_active, created_at, updated_at)
-            VALUES (?, ?, 1, ?, ?)
-            ON CONFLICT(member_id) DO NOTHING
-            """,
-            ((member_id, member_id, timestamp, timestamp) for member_id in member_ids),
-        )
-        self.connection.commit()
-
     def provision_member(self, member_id: str, display_name: str, password: str) -> None:
         member_id, display_name = member_id.strip(), display_name.strip()
         if not member_id or not display_name:
@@ -187,9 +175,10 @@ class AuthStore:
             self.connection.execute("UPDATE sessions SET revoked_at = ? WHERE token_hash = ?", (_now(), sha256(token.encode()).hexdigest()))
             self.connection.commit()
 
-    def members(self) -> list[MemberIdentity]:
+    def members(self, *, include_inactive: bool = False) -> list[MemberIdentity]:
         return [MemberIdentity(**dict(row)) for row in self.connection.execute(
-            "SELECT member_id, display_name FROM members WHERE is_active = 1 ORDER BY display_name, member_id"
+            "SELECT member_id, display_name FROM members WHERE is_active = 1 OR ? ORDER BY display_name, member_id",
+            (include_inactive,),
         )]
 
     def can_access_receipt(self, member_id: str, receipt_id: int) -> bool:

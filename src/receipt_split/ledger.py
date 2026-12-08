@@ -500,7 +500,8 @@ class Ledger:
     def edit_draft(*, receipt_date: str | None, total_cents: int | None, subtotal_cents: int | None, payer_id: str | None, individual_charges: list[dict[str, Any]], remainder_member_ids: list[str]) -> ExpenseDraft:
         return ExpenseDraft(receipt_date=receipt_date, total_cents=total_cents, subtotal_cents=subtotal_cents, payer_id=payer_id, individual_charges=individual_charges, remainder_member_ids=remainder_member_ids)
 
-    def preview_edit(self, draft: ExpenseDraft, member_ids: set[str]) -> dict[str, int]:
+    def preview_edit(self, draft: ExpenseDraft) -> dict[str, int]:
+        member_ids = {row["member_id"] for row in self.connection.execute("SELECT member_id FROM members")}
         involved = {draft.payer_id, *draft.remainder_member_ids, *(charge.member_id for charge in draft.individual_charges)}
         unknown = sorted(member_id for member_id in involved if member_id and member_id not in member_ids)
         if unknown:
@@ -544,7 +545,7 @@ class Ledger:
                     raise LedgerValidationError("total and payer must be provided")
                 if draft.receipt_date is None:
                     draft.receipt_date = datetime.fromisoformat(row["created_at"]).date().isoformat()
-                shares = self.preview_edit(draft, members)
+                shares = self.preview_edit(draft)
                 draft.needs_clarification = []
             status = "confirmed" if confirm else "pending"
             content_hash = self._content_hash(confirmed_draft=draft.model_dump(mode="json"), note=note, photo_paths=json.loads(row["photo_paths_json"]), raw_model_response=json.loads(row["raw_model_response_json"]), uploader_id=row["uploader_id"], extractor_model=row["extractor_model"], prompt_version=row["prompt_version"], status=status, shares=shares)

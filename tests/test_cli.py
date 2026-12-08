@@ -1,12 +1,58 @@
 import json
 from pathlib import Path
 
+import pytest
+
+from receipt_split.auth import AuthStore
 from receipt_split.cli import _evaluate, main
+from receipt_split.ledger import Ledger
 from receipt_split.models import ExpenseDraft
 from receipt_split.splitting import calculate_shares
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize("explicit_database", [False, True])
+def test_extraction_reads_active_members_from_database(monkeypatch, tmp_path: Path, explicit_database):
+    data_root = tmp_path / "data"
+    data_root.mkdir()
+    database = data_root / "ledger.sqlite"
+    with Ledger(database):
+        pass
+    with AuthStore(database) as store:
+        store.provision_member("DatabaseMember", "成员", "a-safe-password")
+        store.provision_member("Inactive", "停用", "a-safe-password")
+        store.connection.execute("UPDATE members SET is_active = 0 WHERE member_id = 'Inactive'")
+        store.connection.commit()
+
+    monkeypatch.delenv("RECEIPT_SPLIT_DB_PATH", raising=False)
+    monkeypatch.setenv("RECEIPT_SPLIT_DATA_DIR", str(data_root))
+    monkeypatch.setenv("RECEIPT_SPLIT_MEMBERS", "EnvOnly")
+    seen = []
+
+    def extractor(_photos, _note, uploader, members, **_kwargs):
+        seen.append((uploader, members))
+        return ExpenseDraft(payer_id=uploader), {}
+
+    monkeypatch.setattr("receipt_split.cli.extract_expense", extractor)
+    args = [str(tmp_path / "receipt.png"), "--note", "I paid", "--uploader", "DatabaseMember",
+            "--output-dir", str(tmp_path / "output")]
+    if explicit_database:
+        monkeypatch.setenv("RECEIPT_SPLIT_DB_PATH", str(tmp_path / "wrong.sqlite"))
+        args += ["--database", str(database)]
+    assert main(args) == 0
+    assert seen == [("DatabaseMember", ["DatabaseMember"])]
+    assert json.loads((tmp_path / "output" / "run.json").read_text())["members"] == ["DatabaseMember"]
+
+
+def test_extraction_without_database_explains_how_to_provision(monkeypatch, tmp_path: Path, capsys):
+    database = tmp_path / "missing.sqlite"
+    monkeypatch.setenv("RECEIPT_SPLIT_DB_PATH", str(database))
+    with pytest.raises(SystemExit, match="2"):
+        main(["receipt.png", "--note", "I paid", "--uploader", "Unknown"])
+    assert "receipt-split-admin" in capsys.readouterr().err
+    assert not database.exists()
 
 
 def test_expected_answer_can_be_partial_for_targeted_evaluation():

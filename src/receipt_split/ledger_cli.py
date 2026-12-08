@@ -6,6 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
+from .config import database_path
 from .ledger import Ledger, ReceiptPhoto, ReceiptProvenance
 from .models import ExpenseDraft
 
@@ -18,11 +19,11 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Manage the receipt-split SQLite ledger.")
     subparsers = parser.add_subparsers(dest="command", required=True)
     init = subparsers.add_parser("init", help="create the ledger and seed members")
-    init.add_argument("--database", type=Path, default=Path("ledger.sqlite"))
+    init.add_argument("--database", type=Path, default=database_path())
     init.add_argument("--members", required=True, type=_members)
     confirm = subparsers.add_parser("confirm", help="confirm a reviewed draft into the ledger")
     confirm.add_argument("draft", type=Path)
-    confirm.add_argument("--database", type=Path, default=Path("ledger.sqlite"))
+    confirm.add_argument("--database", type=Path, default=database_path())
     confirm.add_argument("--note", required=True)
     confirm.add_argument("--submission-id", required=True)
     confirm.add_argument("--uploader", required=True)
@@ -35,7 +36,7 @@ def _parser() -> argparse.ArgumentParser:
     confirm.add_argument("--prompt-version", required=True)
     monthly = subparsers.add_parser("monthly", help="show balances and transfer suggestions")
     monthly.add_argument("month", help="YYYY-MM")
-    monthly.add_argument("--database", type=Path, default=Path("ledger.sqlite"))
+    monthly.add_argument("--database", type=Path, default=database_path())
     monthly.add_argument(
         "--strategy",
         choices=("group_netting", "receipt_links"),
@@ -47,6 +48,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    args.database.parent.mkdir(parents=True, exist_ok=True)
     with Ledger(args.database) as ledger:
         if args.command == "init":
             ledger.seed_members(args.members)

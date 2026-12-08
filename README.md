@@ -51,7 +51,7 @@ curl http://127.0.0.1:8080/healthz
 
 浏览器打开应用：<http://127.0.0.1:8080/app/>；API 文档：<http://127.0.0.1:8080/docs>。
 
-首次启动会创建成员记录，但不会预设密码。使用维护命令创建或更新登录账号：
+首次启动只初始化数据库，不会创建默认成员。成员 ID、显示名、密码和启用状态均以数据库为准，不再读取 `RECEIPT_SPLIT_MEMBERS`。使用维护命令逐个创建或更新成员账号，修改后立即生效，无需重启：
 
 ```bash
 docker compose exec receipt-split receipt-split-admin provision \
@@ -126,7 +126,9 @@ conda run -n receipt-split pytest --run-model-evals
 - 部署：Docker Compose
 - 测试：pytest、httpx
 
-原始收据以内容寻址文件保存在 `data/objects/`；SQLite 保存图片相对路径、账本数据、确认草稿、模型原始响应和必要审计信息。成员仅能访问自己创建、上传、垫付或参与分摊的收据。`.env`、本地数据库、原始图片和运行产物均不会提交到 Git。
+原始收据以内容寻址文件保存在 `data/objects/`；SQLite 保存成员、登录会话、图片相对路径、账本数据、确认草稿、模型原始响应和必要审计信息。成员仅能访问自己创建、上传、垫付或参与分摊的收据。`.env`、本地数据库、原始图片和运行产物均不会提交到 Git。
+
+Web、成员维护和账本命令使用同一数据库路径：优先 `RECEIPT_SPLIT_DB_PATH`，否则为 `RECEIPT_SPLIT_DATA_DIR/ledger.sqlite`（默认 `data/ledger.sqlite`）。提取命令 `receipt-split` 默认从该数据库读取启用成员，也可用 `--database` 指定数据库；`--members` 仅供独立提取和固定样例评估显式提供输入。`receipt-split-ledger init --members` 是向数据库写入成员的维护命令。环境变量仅保留 API Key、路径、端口和 Cookie 等部署配置；CAD 单币种和分账算法属于当前产品规则。
 
 当前版本面向可信好友小组的本地或受控部署；多群组管理、多币种、退款、自动转账、重复收据识别和本地模型提取仍不在当前范围内。
 
@@ -184,7 +186,7 @@ curl http://127.0.0.1:8080/healthz
 
 Open the app at <http://127.0.0.1:8080/app/> and the API documentation at <http://127.0.0.1:8080/docs>.
 
-The first startup creates member records but not passwords. Provision or update a member login with:
+The first startup initializes only the database; it creates no default members. Member IDs, display names, passwords, and active status come from the database; `RECEIPT_SPLIT_MEMBERS` is no longer read. Provision or update each member login with the command below. Changes take effect immediately without restarting:
 
 ```bash
 docker compose exec receipt-split receipt-split-admin provision \
@@ -259,6 +261,8 @@ Every live extraction retains run metadata, the raw model response, parsed draft
 - Deployment: Docker Compose
 - Testing: pytest and httpx
 
-Original receipt images are stored as content-addressed files in `data/objects/`. SQLite stores image-relative paths, ledger data, confirmed drafts, raw model responses, and essential audit data. Members can access only receipts they created, uploaded, paid, or share. `.env`, local databases, receipt images, and run artifacts are excluded from Git.
+Original receipt images are stored as content-addressed files in `data/objects/`. SQLite stores members, login sessions, image-relative paths, ledger data, confirmed drafts, raw model responses, and essential audit data. Members can access only receipts they created, uploaded, paid, or share. `.env`, local databases, receipt images, and run artifacts are excluded from Git.
+
+Web, member administration, and ledger commands share the same database path: `RECEIPT_SPLIT_DB_PATH`, falling back to `RECEIPT_SPLIT_DATA_DIR/ledger.sqlite` (default `data/ledger.sqlite`). The `receipt-split` extraction command reads active members from that database by default; use `--database` to select another database. Explicit `--members` inputs remain available for standalone extraction and fixture evaluations. `receipt-split-ledger init --members` is a maintenance command that writes members to the database. Environment variables contain deployment settings such as the API key, paths, ports, and cookie settings; CAD-only amounts and split algorithms are product rules.
 
 The current release targets trusted groups in local or controlled deployments. Multi-group management, multiple currencies, refunds, automatic transfers, duplicate-receipt detection, and local-model extraction remain out of scope.

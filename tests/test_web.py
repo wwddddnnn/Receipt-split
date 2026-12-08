@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+import pytest
 
 from receipt_split.models import Clarification, ExpenseDraft
 from receipt_split.auth import AuthStore
@@ -30,7 +31,6 @@ def _complete_draft() -> ExpenseDraft:
 def _client(monkeypatch, tmp_path: Path, extractor):
     monkeypatch.setenv("RECEIPT_SPLIT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("RECEIPT_SPLIT_DB_PATH", str(tmp_path / "data" / "ledger.sqlite"))
-    monkeypatch.setenv("RECEIPT_SPLIT_MEMBERS", "AmyTest,BenTest,CindyTest,DanTest")
     monkeypatch.setattr("receipt_split.web.extract_expense", extractor)
     database_path = tmp_path / "data" / "ledger.sqlite"
     with TestClient(create_app()) as client:
@@ -56,6 +56,87 @@ def _submission(client: TestClient, submission_id: str = SUBMISSION_ID):
         ],
         headers={"Idempotency-Key": submission_id},
     )
+
+
+@pytest.mark.parametrize("legacy_members", [None, "EnvOnly,EnvOnly"])
+def test_startup_does_not_seed_members_from_defaults_or_environment(monkeypatch, tmp_path: Path, legacy_members):
+    monkeypatch.setenv("RECEIPT_SPLIT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("RECEIPT_SPLIT_DB_PATH", str(tmp_path / "ledger.sqlite"))
+    if legacy_members is None:
+        monkeypatch.delenv("RECEIPT_SPLIT_MEMBERS", raising=False)
+    else:
+        monkeypatch.setenv("RECEIPT_SPLIT_MEMBERS", legacy_members)
+
+    for _ in range(2):
+        with TestClient(create_app()) as client:
+            assert client.get("/healthz").status_code == 200
+            with AuthStore(tmp_path / "ledger.sqlite") as store:
+                assert store.members(include_inactive=True) == []
+
+
+def test_members_added_after_startup_work_in_upload_preview_and_save(monkeypatch, tmp_path: Path):
+    seen = []
+
+    def extractor(_photos, _note, uploader, members, **_kwargs):
+        seen.append((uploader, members))
+        return ExpenseDraft(
+            receipt_date="2026-11-17", total_cents=100, subtotal_cents=100,
+            payer_id="NewMember", remainder_member_ids=["NewMember"],
+        ), {}
+
+    monkeypatch.setenv("RECEIPT_SPLIT_MEMBERS", "EnvOnly")
+    with _client(monkeypatch, tmp_path, extractor) as client:
+        with AuthStore(tmp_path / "data" / "ledger.sqlite") as store:
+            store.provision_member("NewMember", "新成员", "NewMember-password")
+            store.connection.execute("UPDATE members SET is_active = 0 WHERE member_id = 'DanTest'")
+            store.connection.commit()
+        _login(client, "NewMember")
+        listed = client.get("/members").json()["members"]
+        assert {item["member_id"] for item in listed} == {"AmyTest", "BenTest", "CindyTest", "NewMember"}
+
+        for payer in ("EnvOnly", "DanTest", "Missing"):
+            response = client.post("/receipts", data={"payer_id": payer, "note": "split"},
+                                   files={"photos": ("receipt.png", PNG_ONE, "image/png")})
+            assert response.status_code == 422
+            assert response.json()["error"]["code"] == "unknown_payer"
+        assert seen == []
+
+        response = client.post("/receipts", data={"payer_id": "NewMember", "note": "I paid"},
+                               files={"photos": ("receipt.png", PNG_ONE, "image/png")})
+        assert response.status_code == 201
+        original = response.json()
+        assert seen == [("NewMember", [item["member_id"] for item in listed])]
+        assert original["shares"] == {"NewMember": 100}
+
+        with AuthStore(tmp_path / "data" / "ledger.sqlite") as store:
+            store.provision_member("LaterMember", "更晚加入", "LaterMember-password")
+        payload = {
+            "version": original["version"], "receipt_date": "2026-11-17",
+            "total_cents": 100, "subtotal_cents": 100, "payer_id": "LaterMember",
+            "note": "updated", "individual_charges": [], "remainder_member_ids": ["LaterMember"],
+        }
+        receipt_id = original["receipt_id"]
+        preview = client.post(f"/receipts/{receipt_id}/preview", json=payload)
+        assert preview.status_code == 200
+        assert preview.json() == {"LaterMember": 100}
+        saved = client.put(f"/receipts/{receipt_id}", json=payload)
+        assert saved.status_code == 200
+        assert saved.json()["shares"] == preview.json()
+        payload["payer_id"] = "EnvOnly"
+        assert client.post(f"/receipts/{receipt_id}/preview", json=payload).status_code == 422
+
+
+def test_settlement_uses_current_database_names_for_inactive_members(monkeypatch, tmp_path: Path):
+    with _client(monkeypatch, tmp_path, lambda *_args, **_kwargs: (_complete_draft(), {})) as client:
+        _login(client)
+        assert _submission(client).status_code == 201
+        with AuthStore(tmp_path / "data" / "ledger.sqlite") as store:
+            store.connection.execute("UPDATE members SET display_name = '改名后', is_active = 0 WHERE member_id = 'AmyTest'")
+            store.connection.commit()
+        assert "AmyTest" not in {item["member_id"] for item in client.get("/members").json()["members"]}
+        settlement = client.get("/settlements/2026-11").json()
+        assert next(item for item in settlement["balances"] if item["member_id"] == "AmyTest")["display_name"] == "改名后"
+        assert next(item for item in settlement["transfers"] if item["counterparty_member_id"] == "AmyTest")["counterparty_display_name"] == "改名后"
 
 
 def test_receipt_upload_extracts_multiple_images_and_confirms(monkeypatch, tmp_path: Path):

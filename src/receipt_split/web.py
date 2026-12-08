@@ -22,6 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from .extractor import DEFAULT_MODEL, PROMPT_VERSION, extract_expense
 from .models import IndividualCharge
 from .auth import AuthStore, MemberIdentity
+from .config import data_dir as _data_dir, database_path as _database_path
 from .ledger import (
     ConfirmedReceipt,
     Ledger,
@@ -35,7 +36,6 @@ from .ledger import (
 
 
 LOGGER = logging.getLogger(__name__)
-DEFAULT_MEMBERS = ("AmyTest", "BenTest", "CindyTest", "DanTest")
 MAX_PHOTOS = 10
 MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
@@ -149,22 +149,6 @@ def _settlement_tree_member_ids(member_id: str, transfers: list[Any]) -> set[str
     return visible
 
 
-def _configured_members() -> tuple[str, ...]:
-    raw_members = os.environ.get("RECEIPT_SPLIT_MEMBERS", ",".join(DEFAULT_MEMBERS))
-    members = tuple(member.strip() for member in raw_members.split(",") if member.strip())
-    if not members or len(set(members)) != len(members):
-        raise RuntimeError("RECEIPT_SPLIT_MEMBERS must contain unique member IDs")
-    return members
-
-
-def _data_dir() -> Path:
-    return Path(os.environ.get("RECEIPT_SPLIT_DATA_DIR", "data"))
-
-
-def _database_path() -> Path:
-    return Path(os.environ.get("RECEIPT_SPLIT_DB_PATH", _data_dir() / "ledger.sqlite"))
-
-
 def _static_dir() -> Path:
     """Return the optional compiled single-page application directory."""
     return Path(os.environ.get("RECEIPT_SPLIT_STATIC_DIR", "static"))
@@ -235,16 +219,15 @@ def _current_member(request: Request) -> MemberIdentity:
 async def _lifespan(app: FastAPI):
     data_dir = _data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
-    members = _configured_members()
+    _database_path().parent.mkdir(parents=True, exist_ok=True)
     try:
-        with Ledger(_database_path()) as ledger:
-            ledger.seed_members(list(members))
-        with AuthStore(_database_path()) as store:
-            store.seed_members(list(members))
+        with Ledger(_database_path()):
+            pass
+        with AuthStore(_database_path()):
+            pass
     except Exception:
         LOGGER.exception("Could not initialize receipt ledger")
         raise
-    app.state.members = members
     yield
 
 
@@ -353,10 +336,11 @@ def create_app() -> FastAPI:
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     ) -> JSONResponse:
         member = _current_member(request)
-        members = request.app.state.members
+        with AuthStore(_database_path()) as store:
+            members = [item.member_id for item in store.members()]
         effective_payer_id = payer_id or member.member_id
         if effective_payer_id not in members:
-            raise ApiProblem(422, "unknown_payer", "payer_id must be a configured member.")
+            raise ApiProblem(422, "unknown_payer", "payer_id must be an active member in the database.")
         if not note.strip():
             raise ApiProblem(422, "empty_note", "note must not be empty.")
         if not photos:
@@ -390,7 +374,7 @@ def create_app() -> FastAPI:
                     temporary_paths,
                     note,
                     member.member_id,
-                    list(members),
+                    members,
                     model=DEFAULT_MODEL,
                 )
         except ApiProblem:
@@ -467,7 +451,7 @@ def create_app() -> FastAPI:
                 raise ApiProblem(404, "receipt_not_found", "Receipt was not found.")
         try:
             with _open_ledger() as ledger:
-                return ledger.preview_edit(_edit_draft(payload), set(request.app.state.members))
+                return ledger.preview_edit(_edit_draft(payload))
         except (LedgerValidationError, ValueError) as error:
             raise ApiProblem(422, "invalid_receipt", str(error)) from error
 
@@ -536,7 +520,7 @@ def create_app() -> FastAPI:
             transfer.from_member_id, transfer.to_member_id
         }]
         with AuthStore(_database_path()) as store:
-            display_names = {item.member_id: item.display_name for item in store.members()}
+            display_names = {item.member_id: item.display_name for item in store.members(include_inactive=True)}
         return SettlementResponse(
             month=settlement.month,
             strategy=settlement.strategy,
