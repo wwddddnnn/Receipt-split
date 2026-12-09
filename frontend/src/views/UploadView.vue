@@ -103,7 +103,6 @@ onBeforeUnmount(() => photos.value.forEach((photo) => URL.revokeObjectURL(photo.
 <template>
   <section class="page upload-page">
     <h1>快速记账</h1>
-    <p class="intro">识别成功后会直接入账。请先确认照片和备注无误。</p>
 
     <div v-if="error" class="alert" role="alert">
       <p>{{ error }}</p>
@@ -148,8 +147,8 @@ onBeforeUnmount(() => photos.value.forEach((photo) => URL.revokeObjectURL(photo.
 
       <label class="upload-note">
         <span>备注</span>
-        <textarea v-model="note" rows="4" maxlength="500" :disabled="submitting" placeholder="例如：我垫付，我、BenTest 和 CindyTest 平摊。"></textarea>
-        <small>“我”始终指当前登录成员；垫付人可单独选择。</small>
+        <textarea v-model="note" rows="4" maxlength="500" :disabled="submitting" placeholder="填写参与分账的成员，以及平摊或单独承担的项目。"></textarea>
+        <small>垫付人以上方选择为准，无需在备注中重复；“我”始终指当前登录成员。</small>
       </label>
 
       <div class="upload-actions">

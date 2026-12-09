@@ -105,6 +105,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--note", required=True, help="split instruction shown with the receipt")
     parser.add_argument("--uploader", required=True, help="uploader/member ID used for 'I/me'")
+    parser.add_argument("--payer", help="selected payer/member ID; overrides payer statements in the note")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--database", type=Path, help="read members from this ledger (default: the web database)")
     source.add_argument("--members", type=_parse_members, help="explicit comma-separated fixture IDs for standalone extraction/evaluation")
@@ -143,12 +144,15 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("the database has no active members; provision members with receipt-split-admin")
         if args.uploader not in args.members:
             parser.error("uploader must be an active member in the database")
+    if args.payer is not None and args.payer not in args.members:
+        parser.error("payer must be included in members")
     artifacts = _output_dir(args.runs_dir, args.output_dir)
     metadata = {
         "started_at": datetime.now(UTC).isoformat(),
         "photos": [str(photo) for photo in photos],
         "note": args.note,
         "uploader_id": args.uploader,
+        "selected_payer_id": args.payer,
         "members": args.members,
         "model": args.model,
         "prompt_version": PROMPT_VERSION,
@@ -157,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     started = time.perf_counter()
     try:
         draft, raw_response = extract_expense(
-            photos, args.note, args.uploader, args.members, model=args.model
+            photos, args.note, args.uploader, args.members, model=args.model, payer_id=args.payer
         )
     except Exception as error:
         elapsed_ms = round((time.perf_counter() - started) * 1000)

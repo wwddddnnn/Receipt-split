@@ -33,6 +33,7 @@ def test_model_evaluation_case(case: dict[str, object], pytestconfig: pytest.Con
     status = main(
         [
             *photo_arguments,
+            *(["--payer", str(case["payer_id"])] if "payer_id" in case else []),
             "--note",
             str(case["note"]),
             "--uploader",

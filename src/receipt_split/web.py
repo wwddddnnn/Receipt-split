@@ -376,6 +376,7 @@ def create_app() -> FastAPI:
                     member.member_id,
                     members,
                     model=DEFAULT_MODEL,
+                    payer_id=effective_payer_id,
                 )
         except ApiProblem:
             raise

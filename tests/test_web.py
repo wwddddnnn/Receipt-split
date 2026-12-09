@@ -9,6 +9,7 @@ import pytest
 
 from receipt_split.models import Clarification, ExpenseDraft
 from receipt_split.auth import AuthStore
+from receipt_split.extractor import PROMPT_VERSION
 from receipt_split.web import create_app
 
 
@@ -184,6 +185,46 @@ def test_receipt_upload_extracts_multiple_images_and_confirms(monkeypatch, tmp_p
     assert row[1] == "AmyTest and BenTest split this."
     assert row[2].count("objects/") == 2
     assert row[3] == '{"response_id":"test-response"}'
+
+
+@pytest.mark.parametrize("selected_payer,note,unclear_total", [
+    (None, "我和 AmyTest 平分。", False),
+    ("BenTest", "我和 AmyTest 平分。", False),
+    ("BenTest", "我垫付，我和 AmyTest 平分。", False),
+    ("BenTest", "我和 AmyTest 平分。", True),
+])
+def test_selected_payer_is_sent_to_model_and_authoritative_without_payer_note(monkeypatch, tmp_path: Path, selected_payer, note, unclear_total):
+    seen = []
+    payer_id = selected_payer or "CindyTest"
+
+    def extractor(_photos, supplied_note, uploader, members, **kwargs):
+        seen.append((supplied_note, uploader, members, kwargs["payer_id"]))
+        draft = _complete_draft()
+        draft.remainder_member_ids = ["CindyTest", "AmyTest"]
+        draft.payer_id = None
+        draft.needs_clarification = [Clarification(field="payer_id", reason="No payer in note.")]
+        if unclear_total:
+            draft.needs_clarification.append(Clarification(field="total_cents", reason="Check total."))
+        return draft, {"response_id": "selected-payer"}
+
+    with _client(monkeypatch, tmp_path, extractor) as client:
+        _login(client)
+        data = {"note": note}
+        if selected_payer is not None:
+            data["payer_id"] = selected_payer
+        response = client.post("/receipts", data=data, files={"photos": ("receipt.png", PNG_ONE, "image/png")})
+        assert response.status_code == 201
+        body = response.json()
+        assert seen == [(note, "CindyTest", ["AmyTest", "BenTest", "CindyTest", "DanTest"], payer_id)]
+        assert body["payer_id"] == payer_id
+        assert body["uploader_id"] == "CindyTest"
+        assert body["remainder_member_ids"] == ["CindyTest", "AmyTest"]
+        assert body["status"] == ("pending" if unclear_total else "confirmed")
+        assert body["needs_clarification"] == ([{"field": "total_cents", "reason": "Check total."}] if unclear_total else [])
+        assert body["shares"] == ({} if unclear_total else {"AmyTest": 3000, "CindyTest": 3000})
+
+    with sqlite3.connect(tmp_path / "data" / "ledger.sqlite") as database:
+        assert database.execute("SELECT prompt_version FROM receipts").fetchone()[0] == PROMPT_VERSION
 
 
 def test_extraction_error_returns_json_and_service_stays_available(monkeypatch, tmp_path: Path):

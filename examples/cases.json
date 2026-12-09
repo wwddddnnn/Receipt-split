@@ -58,5 +58,23 @@
     "uploader_id": "CindyTest",
     "members": ["CindyTest", "AmyTest"],
     "expected": "expected-case-07.json"
+  },
+  {
+    "id": "08-selected-payer-split-only-note",
+    "photo": "receipts/case-05-amy-ben-split.jpg",
+    "note": "我和 AmyTest 平分。",
+    "uploader_id": "BenTest",
+    "payer_id": "AmyTest",
+    "members": ["AmyTest", "BenTest"],
+    "expected": "expected-case-05.json"
+  },
+  {
+    "id": "09-selected-payer-overrides-note",
+    "photo": "receipts/case-06-ben-amy-split-no-merchant.jpg",
+    "note": "我垫付，我和 BenTest 平分。",
+    "uploader_id": "AmyTest",
+    "payer_id": "BenTest",
+    "members": ["AmyTest", "BenTest"],
+    "expected": "expected-case-06.json"
   }
 ]

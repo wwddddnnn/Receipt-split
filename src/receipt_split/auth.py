@@ -137,6 +137,24 @@ class AuthStore:
             raise ValueError("member does not exist")
         self.connection.commit()
 
+    def delete_member(self, member_id: str) -> None:
+        member_id = member_id.strip()
+        try:
+            with self.connection:
+                # Lock before checking draft references, which have no foreign keys.
+                self.connection.execute("BEGIN IMMEDIATE")
+                if self.connection.execute(
+                    "SELECT 1 FROM members WHERE member_id = ?", (member_id,)
+                ).fetchone() is None:
+                    raise ValueError("member does not exist")
+                if self.accessible_receipt_ids(member_id):
+                    raise ValueError("member is referenced by receipts and cannot be deleted")
+                self.connection.execute("DELETE FROM sessions WHERE member_id = ?", (member_id,))
+                self.connection.execute("DELETE FROM members WHERE member_id = ?", (member_id,))
+        except sqlite3.IntegrityError as error:
+            # Also protect audit references such as updated_by and roll back sessions.
+            raise ValueError("member is referenced by receipts and cannot be deleted") from error
+
     def authenticate(self, member_id: str, password: str) -> MemberIdentity | None:
         row = self.connection.execute(
             "SELECT member_id, display_name, password_hash, is_active FROM members WHERE member_id = ?",

@@ -136,11 +136,12 @@ def test_repeated_photo_option_passes_ordered_images_to_extractor(monkeypatch, t
 
     def extractor(photos, *_args, **_kwargs):
         seen["photos"] = photos
+        seen["payer_id"] = _kwargs["payer_id"]
         return ExpenseDraft(
             receipt_date="2026-11-17",
             total_cents=100,
             subtotal_cents=100,
-            payer_id="CindyTest",
+            payer_id=_kwargs["payer_id"],
             remainder_member_ids=["CindyTest"],
         ), {"response_id": "test"}
 
@@ -148,13 +149,22 @@ def test_repeated_photo_option_passes_ordered_images_to_extractor(monkeypatch, t
     artifact_root = tmp_path / "artifacts"
     status = main([
         "--photo", str(first), "--photo", str(second), "--note", "split equally",
-        "--uploader", "CindyTest", "--members", "CindyTest", "--runs-dir", str(artifact_root),
+        "--uploader", "CindyTest", "--members", "CindyTest,BenTest", "--payer", "BenTest",
+        "--runs-dir", str(artifact_root),
     ])
 
     assert status == 0
     assert seen["photos"] == [first, second]
+    assert seen["payer_id"] == "BenTest"
     run = next(artifact_root.glob("*/run.json"))
     assert json.loads(run.read_text())["photos"] == [str(first), str(second)]
+    assert json.loads(run.read_text())["selected_payer_id"] == "BenTest"
+
+
+def test_unknown_selected_payer_is_rejected_by_cli(tmp_path: Path, capsys):
+    with pytest.raises(SystemExit, match="2"):
+        main(["receipt.png", "--note", "平分", "--uploader", "AmyTest", "--members", "AmyTest", "--payer", "Unknown"])
+    assert "payer must be included in members" in capsys.readouterr().err
 
 
 def test_expense_draft_rejects_non_iso_date():

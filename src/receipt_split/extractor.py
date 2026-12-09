@@ -13,7 +13,7 @@ from openai import OpenAI
 
 from .models import ExpenseDraft
 
-PROMPT_VERSION = "2026-11-17.toronto-date-order"
+PROMPT_VERSION = "2026-12-08.selected-payer"
 DEFAULT_MODEL = "gpt-6-astra"
 
 SYSTEM_PROMPT = """You extract an editable expense-splitting draft from a receipt image and note.
@@ -24,6 +24,14 @@ member list. If a required fact is unreadable, missing, contradictory, or a pers
 matched, set that field to null or an empty list as appropriate and add a specific clarification.
 Write every needs_clarification.reason in concise English, regardless of the receipt or note
 language.
+When the application supplies a Selected payer ID, set payer_id to exactly that ID. The
+selection is authoritative even if the receipt or note names a different payer. The note only
+needs to describe who shares the expense and how; do not require it to say who paid, and do
+not add a payer clarification when a Selected payer ID is supplied. The selected payer does
+not determine who shares the expense: use the note for split participants and item ownership.
+'我' (I/me) still means the uploader, even when the selected payer is someone else.
+If no Selected payer ID is supplied, infer the payer from the receipt and note; if it cannot
+be determined, leave payer_id null and add a clarification rather than assuming the uploader paid.
 This group is in Toronto, Canada. When a receipt uses all-numeric year/month/day
 notation such as 26/10/14, interpret it as 2026-10-14, not 2014-10-26. If the
 numeric date order is genuinely ambiguous, add a clarification rather than guessing.
@@ -71,6 +79,8 @@ def build_input(
     note: str,
     uploader_id: str,
     members: list[str],
+    *,
+    payer_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Build the reusable Responses API input without contacting the network."""
     if not note.strip():
@@ -81,8 +91,13 @@ def build_input(
         raise ValueError("members must be a non-empty list of unique IDs")
     if uploader_id not in members:
         raise ValueError("uploader_id must be included in members")
+    if payer_id is not None and payer_id not in members:
+        raise ValueError("payer_id must be included in members")
 
     photo_paths = _photo_paths(photos)
+    system_prompt = SYSTEM_PROMPT
+    if payer_id is not None:
+        system_prompt += "\nSelected payer ID supplied by the application: " + json.dumps(payer_id, ensure_ascii=False)
     context = (
         f"Uploader ID: {uploader_id}\n"
         f"Allowed member IDs: {', '.join(members)}\n"
@@ -97,7 +112,7 @@ def build_input(
     return [
         {
             "role": "system",
-            "content": [{"type": "input_text", "text": SYSTEM_PROMPT}],
+            "content": [{"type": "input_text", "text": system_prompt}],
         },
         {
             "role": "user",
@@ -116,15 +131,17 @@ def extract_expense(
     members: list[str],
     *,
     model: str = DEFAULT_MODEL,
+    payer_id: str | None = None,
 ) -> tuple[ExpenseDraft, Any]:
     """Call the cloud vision model and return the draft plus serializable raw response."""
     photo_paths = _photo_paths(photos)
+    request_input = build_input(photo_paths, note, uploader_id, members, payer_id=payer_id)
 
     load_dotenv(Path.cwd() / ".env", override=False)
     client = OpenAI()
     response = client.responses.parse(
         model=model,
-        input=build_input(photo_paths, note, uploader_id, members),
+        input=request_input,
         text_format=ExpenseDraft,
     )
     if response.output_parsed is None:

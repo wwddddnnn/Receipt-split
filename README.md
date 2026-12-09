@@ -10,7 +10,7 @@
 
 **一起分账**是一个面向固定好友小组的收据分账工具。拍下收据，写一句备注，系统会读取金额与分账意图，生成可核对的账单，并在月底给出转账建议。
 
-上传一张或多张连续的 JPEG / PNG 收据图片，填写自然语言备注，例如“我垫付，我们三个平摊”。系统会结合当前登录身份理解“我”，并提取日期、实付金额、税前小计、垫付人和分账规则。
+上传一张或多张连续的 JPEG / PNG 收据图片，在“垫付人”中选择付款成员，再填写分账备注，例如“Amy 和 Ben 平摊”，无需重复说明谁垫付。垫付人以上方选择为准，即使备注提到其他付款人也不会覆盖选择。系统会结合当前登录身份理解“我”，并提取日期、实付金额、税前小计和分账规则；垫付人可以与上传者不同，也不必参与分摊。
 
 商品归属与税、小费、服务费、配送费等附加费用会分别处理：先分配明确的商品金额与余款，再按各自的税前承担比例分摊附加费用。所有金额以 CAD 整数分保存；遇到分币时，系统以稳定规则补足，确保每笔账单的承担总额严格等于实付金额。
 
@@ -65,6 +65,15 @@ docker compose exec receipt-split receipt-split-admin provision \
 docker compose exec receipt-split receipt-split-admin reset-password \
   --member-id <member-id>
 ```
+
+删除没有关联账单的成员账号（同时删除其登录会话，不会要求输入密码）：
+
+```bash
+docker compose exec receipt-split receipt-split-admin delete \
+  --member-id <member-id>
+```
+
+如果成员被账单、待确认草稿或审计记录引用，命令会拒绝删除，保留账号和会话。
 
 停止服务：
 
@@ -130,6 +139,8 @@ conda run -n receipt-split pytest --run-model-evals
 
 Web、成员维护和账本命令使用同一数据库路径：优先 `RECEIPT_SPLIT_DB_PATH`，否则为 `RECEIPT_SPLIT_DATA_DIR/ledger.sqlite`（默认 `data/ledger.sqlite`）。提取命令 `receipt-split` 默认从该数据库读取启用成员，也可用 `--database` 指定数据库；`--members` 仅供独立提取和固定样例评估显式提供输入。`receipt-split-ledger init --members` 是向数据库写入成员的维护命令。环境变量仅保留 API Key、路径、端口和 Cookie 等部署配置；CAD 单币种和分账算法属于当前产品规则。
 
+命令行提取可用 `--payer <member-id>` 显式指定垫付人，与页面选择具有相同的 prompt 规则；未指定时仍根据收据和备注提取付款人，无法确定则保留待确认。固定评估包含仅写分账方式、以及备注付款人与选择冲突的样例。
+
 当前版本面向可信好友小组的本地或受控部署；多群组管理、多币种、退款、自动转账、重复收据识别和本地模型提取仍不在当前范围内。
 
 ---
@@ -144,7 +155,7 @@ Web、成员维护和账本命令使用同一数据库路径：优先 `RECEIPT_S
 
 **Receipt Split** is a receipt-based expense-splitting tool for a trusted, fixed group of friends. Photograph a receipt, add a short note, review the generated bill, and get monthly settlement suggestions.
 
-Upload one or more consecutive JPEG or PNG receipt images and write a natural-language note, such as “I paid; split this among the three of us.” The app uses the signed-in member to resolve “I”, then extracts the receipt date, paid total, pre-fee subtotal, payer, and split rule.
+Upload one or more consecutive JPEG or PNG receipt images, select the payer, and write a split instruction such as “Amy and Ben split equally.” There is no need to repeat who paid: the payer selection takes precedence over payer statements in the note. The app uses the signed-in member to resolve “I”, then extracts the receipt date, paid total, pre-fee subtotal, and split rule. The payer can differ from the uploader and does not have to share the expense.
 
 Item ownership is kept separate from tax, tip, service, delivery, and other fees. The app assigns known items and any shared remainder first, then allocates fees in proportion to each member’s pre-fee amount. Amounts are stored as whole Canadian cents; deterministic rounding ensures that individual shares always add up exactly to the paid total.
 
@@ -200,6 +211,15 @@ To reset a password:
 docker compose exec receipt-split receipt-split-admin reset-password \
   --member-id <member-id>
 ```
+
+Delete a member with no receipt references, including their login sessions (no password prompt):
+
+```bash
+docker compose exec receipt-split receipt-split-admin delete \
+  --member-id <member-id>
+```
+
+Deletion is refused if receipts, pending drafts, or audit records reference the member. The account and sessions are preserved on failure.
 
 Stop the service with:
 
@@ -264,5 +284,7 @@ Every live extraction retains run metadata, the raw model response, parsed draft
 Original receipt images are stored as content-addressed files in `data/objects/`. SQLite stores members, login sessions, image-relative paths, ledger data, confirmed drafts, raw model responses, and essential audit data. Members can access only receipts they created, uploaded, paid, or share. `.env`, local databases, receipt images, and run artifacts are excluded from Git.
 
 Web, member administration, and ledger commands share the same database path: `RECEIPT_SPLIT_DB_PATH`, falling back to `RECEIPT_SPLIT_DATA_DIR/ledger.sqlite` (default `data/ledger.sqlite`). The `receipt-split` extraction command reads active members from that database by default; use `--database` to select another database. Explicit `--members` inputs remain available for standalone extraction and fixture evaluations. `receipt-split-ledger init --members` is a maintenance command that writes members to the database. Environment variables contain deployment settings such as the API key, paths, ports, and cookie settings; CAD-only amounts and split algorithms are product rules.
+
+CLI extraction accepts `--payer <member-id>` with the same prompt rules as the page selection. Without it, the payer is extracted from the receipt and note, with clarification required if unknown. Evaluation fixtures cover split-only notes and conflicts between the selected payer and the note.
 
 The current release targets trusted groups in local or controlled deployments. Multi-group management, multiple currencies, refunds, automatic transfers, duplicate-receipt detection, and local-model extraction remain out of scope.
